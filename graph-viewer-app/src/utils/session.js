@@ -6,6 +6,17 @@ import {
 } from '../constants';
 
 /**
+ * How long the app waits for the session check before it gives up and shows the sign-in
+ * form.
+ *
+ * <p>Long enough for a slow connection, short enough that a visitor is never stuck on
+ * "Checking session…" with no way forward. The session check itself has no timeout of its
+ * own (a GraphQL request can outlive any fixed deadline), so this is the only thing that
+ * keeps the wait bounded.</p>
+ */
+const SESSION_CHECK_TIMEOUT_MS = 8000;
+
+/**
  * The session of this browser tab, and the sign-in form that starts it.
  *
  * <p>One hook for the whole app, because the answer to "who is calling?" is needed in two
@@ -78,6 +89,30 @@ export function useSession() {
             });
         return () => { alive = false; };
     }, []);
+
+    // Ask the server who is calling. Without this the status stays 'checking' FOREVER and
+    // the sign-in form never appears - the app would be stuck on "Checking session…".
+    useEffect(() => { refresh(); }, [refresh]);
+
+    // The belt to the braces above: 'checking' must NEVER be a permanent state. If the
+    // request hangs (a proxy that never answers, a half-open connection) the visitor would
+    // stare at "Checking session…" forever with no way to sign in - which is exactly the
+    // bug this hook shipped with. So the wait is bounded: after the timeout the app says
+    // "nobody is signed in" and shows the sign-in form, which is the honest answer when the
+    // session could not be established.
+    //
+    // The sequence guard matters here: the timer must not undo a sign-in that happened
+    // while the check was still hanging. Bumping the counter invalidates the pending
+    // answer, so its late arrival is dropped instead of overwriting the new state.
+    useEffect(() => {
+        if (status !== 'checking') return undefined;
+        const timer = setTimeout(() => {
+            seqRef.current += 1;
+            setUsername('');
+            setStatus('anonymous');
+        }, SESSION_CHECK_TIMEOUT_MS);
+        return () => clearTimeout(timer);
+    }, [status]);
 
     const signIn = useCallback(async (name, password) => {
         const data = await fetchGraphQL(LOGIN_MUTATION, { username: name, password });
