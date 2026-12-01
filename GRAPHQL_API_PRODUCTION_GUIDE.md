@@ -716,6 +716,11 @@ export LLM_CREDENTIALS_POLICY=FALLBACK                     # or REQUIRE (stop in
 # Python engine's kill switch - the hard guarantee behind PERSONAL_ONLY: false = no path can
 # read YC_API_KEY / OPENAI_API_KEY / … (set it on the python service, not on Spring).
 export LLM_SERVICE_KEY_ENABLED=true
+
+# Self-service registration. DISABLED (the default) = nobody may sign up; accounts are
+# granted by the operator. An open signup on a public domain is an invitation to a spam wave.
+export APP_REGISTRATION_MODE=DISABLED
+export APP_REGISTRATION_MESSAGE="Registration is closed. Ask the administrator for an account."
 ```
 
 ### GraphQL Configuration Bean
@@ -1114,6 +1119,33 @@ mutation DeleteGraph {
   }
 }
 ```
+
+### 8a. Accounts: what needs a session
+
+Reading the catalogue is open; spending and changing need an account. The transport stays
+`permitAll` (so `login`/`register` are reachable), and the guards are per field:
+
+| Operation | Anonymous |
+|---|---|
+| `listGraphs`, `getGraphView` | ✅ allowed |
+| `llmModels`, `llmBillingSettings`, `registrationSettings` | ✅ allowed (deployment facts) |
+| `login`, `register`, `getCurrentUser` | ✅ allowed |
+| `executeGraph`, `executeGraphStream`, `askCopilot` | ❌ `UNAUTHENTICATED` |
+| `getGraphState`, `getExecutionHistory` | ❌ `UNAUTHENTICATED` |
+| `buildGraph`, `saveGraphCoordinates`, `deleteGraph` | ❌ `UNAUTHENTICATED` |
+| `debugHttpRequest`, `getYandexBalance`, `users` | ❌ `UNAUTHENTICATED` |
+
+The WebSocket handshake (`/graphql/ws`) is `authenticated()` — a subscription has no
+field-level guard to fall back on, so the handshake is the only place the session cookie can
+be checked.
+
+**Registration is closed by default** (`APP_REGISTRATION_MODE=DISABLED`): `register` refuses
+with the configured message and creates nothing. Set the mode to `OPEN` to register the first
+account, then set it back. A future `APPROVAL` mode (an operator approves each account by
+hand) is planned.
+
+`users` lists every account of the deployment (id, name, creation date) to any signed-in
+account — never a password hash, never a key.
 
 ### 9. Personal LLM API keys (bring your own key)
 

@@ -190,6 +190,35 @@ llm:
     #   Inert while master-key is blank - fail open, like REQUIRE.
     policy: ${LLM_CREDENTIALS_POLICY:FALLBACK}
 
+# Self-service registration.
+#
+# A public deployment must not let anybody sign up: every account can spend the operator's
+# LLM credits, and an open signup on a public domain is an invitation to a spam wave. So
+# registration is OFF by default and an account is granted by the operator.
+#
+#   DISABLED (default) - nobody may sign up; the register mutation refuses with the message
+#                        below and the UI hides its Register button. Accounts are created by
+#                        the operator: flip this to OPEN for the minute it takes to register
+#                        the first one, or insert the row directly (a BCrypt hash).
+#   OPEN               - self-service registration, as it was before.
+#
+# APPROVAL (each account approved by the operator by hand) is planned and deliberately not
+# implemented yet - the status column, the roles and the admin surface are one decision.
+app:
+  registration:
+    mode: ${APP_REGISTRATION_MODE:DISABLED}
+    # What a refused registration says. The UI shows it verbatim, so it can name whom to ask.
+    message: ${APP_REGISTRATION_MESSAGE:Registration is closed. Ask the administrator for an account.}
+  # The operator's own account - the way into a deployment with closed registration.
+  #
+  # Unset (the default) = no such account and no behaviour change at all. Set both parts and
+  # the account is created on startup, with this password (re-set on every start, so it can
+  # never drift and never locks the operator out). It is an ordinary account: no extra
+  # rights, and it shows up in the user directory like everybody else.
+  admin:
+    username: ${APP_ADMIN_USERNAME:}
+    password: ${APP_ADMIN_PASSWORD:}
+
 # Uploaded documents (table app.documents). `expires_at` is stamped at upload (+7 days) by
 # DocumentService; the retention SWEEP below is what actually deletes the rows once it
 # elapses. Before this sweep existed the deadline was enforced on read only - an expired

@@ -1,5 +1,6 @@
 import React from 'react';
 import CopilotTab from '../copilot';
+import LoginForm from './LoginForm';
 import { renderMarkdown } from '../utils/markdown';
 
 // Helper: Render concise diff summary for history list
@@ -93,7 +94,13 @@ export default function ChatPanel({
     // Name of the loaded graph, used to link the builder without renaming the graph by
     // omission (the builder falls back to "Untitled Graph" when the URL names nothing).
     selectedGraphName = '',
+    // The session of this tab. The chat is a run: it spends the operator's credits and
+    // writes a conversation - so it is closed to a guest, and the panel shows the sign-in
+    // form instead of a composer that could not work.
+    session,
 }) {
+    const isAuthenticated = session?.isAuthenticated ?? false;
+    const isChecking = session?.isChecking ?? false;
     // Either half being set means the shared key will NOT pay for this run.
     const sharedKeyBlocked = serviceKeyForbidden || !serviceKeyEnabled;
     const showSharedKeyHint = activeTab === 'chat' && !loading && missingKeyProviders.length > 0;
@@ -132,13 +139,22 @@ export default function ChatPanel({
             {/* The Resizer Handle */}
             <div className="resizer" onMouseDown={startResizing}></div>
 
-            {/* Tabs Header */}
+            {/* Tabs Header. The Copilot and the History belong to an account, so a guest
+                cannot open them - the tab is shown, but it says why it is out of reach. */}
             <div className="chat-tabs">
                 <div className={`chat-tab ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>Chat</div>
                 {selected && (
-                        <div className={`chat-tab ${activeTab === 'copilot' ? 'active' : ''}`} onClick={() => setActiveTab('copilot')}>✨ Copilot</div>
+                        <div
+                            className={`chat-tab ${activeTab === 'copilot' ? 'active' : ''} ${isAuthenticated ? '' : 'chat-tab--locked'}`}
+                            title={isAuthenticated ? '' : 'Sign in to use the copilot'}
+                            onClick={() => { if (isAuthenticated) setActiveTab('copilot'); }}
+                        >✨ Copilot</div>
                 )}
-                <div className={`chat-tab ${activeTab === 'history' ? 'active' : ''}`} onClick={() => setActiveTab('history')}>History</div>
+                <div
+                    className={`chat-tab ${activeTab === 'history' ? 'active' : ''} ${isAuthenticated ? '' : 'chat-tab--locked'}`}
+                    title={isAuthenticated ? '' : 'Sign in to see the history'}
+                    onClick={() => { if (isAuthenticated) setActiveTab('history'); }}
+                >History</div>
                 <div style={{flexGrow: 1}}></div>
                 <div style={{padding: '10px 15px', fontSize: '11px', color: '#999', display: 'flex', alignItems: 'center'}}>
                     {selected && ( <><span title={selected}>Graph: ...{selected.slice(-6)}</span><span className="copy-btn-icon" onClick={() => copyGraphId(selected)}>{copiedGraph === selected ? '✅' : '📋'}</span><span style={{margin: '0 8px', color: '#ddd'}}>|</span></> )}
@@ -148,8 +164,27 @@ export default function ChatPanel({
                 </div>
             </div>
 
-            {/* Content Area */}
-            {activeTab === 'chat' ? (
+            {/* Content Area. The chat belongs to an account: a run spends the operator's
+                credits and writes a conversation, so a guest gets the sign-in form instead
+                of a composer that could not work. */}
+            {!isAuthenticated ? (
+                <div className="chat-gate">
+                    <div className="chat-gate__icon">🔒</div>
+                    <div className="chat-gate__title">
+                        {isChecking ? 'Checking session…' : 'Sign in to use the chat'}
+                    </div>
+                    <div className="chat-gate__text">
+                        {isChecking
+                            ? 'Looking for an existing session.'
+                            : 'Running a graph and its history belong to an account. Sign in and the chat, the copilot and the history open up.'}
+                    </div>
+                    {!isChecking && (
+                        <div className="chat-gate__form">
+                            <LoginForm session={session} />
+                        </div>
+                    )}
+                </div>
+            ) : activeTab === 'chat' ? (
                 <>
                     <div className="chat-messages">
                         {messages.map((m, i) => (

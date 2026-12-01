@@ -67,7 +67,16 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .securityContext(sc -> sc.securityContextRepository(securityContextRepository()))
                 .authorizeHttpRequests(auth -> auth
-                        // GraphQL WebSocket handshake is 403 unless matched by pathPattern:
+                        // GraphQL itself stays permitAll: `login` / `register` have to be
+                        // reachable without a session, and every field that belongs to a user
+                        // carries its own @PreAuthorize("!isAnonymous()") guard (see
+                        // LangGraphController, UserGraphQLController, DocumentController).
+                        // The transport being open is not the same as the operations being open:
+                        // the chat (executeGraph / askCopilot / executeGraphStream) and every
+                        // edit (buildGraph / saveGraphCoordinates / deleteGraph) refuse an
+                        // anonymous caller in the controller, not in the filter chain.
+                        .requestMatchers(pathPattern("/graphql")).permitAll()
+                        // The GraphQL WebSocket handshake is 403 unless matched by pathPattern:
                         // requestMatchers(String) builds MvcRequestMatchers that only match paths
                         // Spring MVC can resolve to a handler. The endpoint at
                         // spring.graphql.websocket.path (/graphql/ws) is served by a
@@ -75,7 +84,13 @@ public class SecurityConfig {
                         // string matcher ever matches it and it falls through to
                         // anyRequest().authenticated() -> 403 before the upgrade happens.
                         // PathPatternRequestMatcher matches the raw path and is MVC-independent.
-                        .requestMatchers(pathPattern("/graphql"), pathPattern("/graphql/ws")).permitAll()
+                        //
+                        // Unlike /graphql above this one is NOT permitAll: the WebSocket carries
+                        // the subscriptions (executeGraphStream), and there is no field-level
+                        // guard to fall back on for them - the handshake is the only place where
+                        // the session cookie can be checked. A rejected handshake (401/403) is
+                        // the answer an anonymous subscriber gets.
+                        .requestMatchers(pathPattern("/graphql/ws")).authenticated()
                         .requestMatchers(pathPattern("/ws")).permitAll()
                         .requestMatchers(pathPattern("/actuator/**")).permitAll()
                         .anyRequest().authenticated()

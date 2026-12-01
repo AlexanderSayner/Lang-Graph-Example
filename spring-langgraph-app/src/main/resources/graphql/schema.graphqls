@@ -10,6 +10,13 @@ type Query {
     getYandexBalance: YandexBalancePayload!
     getUserThreads: [UserThread!]!
     getCurrentUser: UserPayload!
+    # The user directory: every account of this deployment, by name and creation date.
+    # Requires a session - it is for signed-in accounts to see who else works here.
+    # Password hashes, LLM keys and threads are never part of it.
+    users: [UserSummary!]!
+    # Whether new accounts may be created, and what the refusal says. A deployment fact,
+    # not user data: the sign-in form has to know it before anybody is signed in.
+    registrationSettings: RegistrationSettingsPayload!
     # The signed-in user's personal LLM API keys, masked (provider + "••••xxxx"). Never the
     # key itself: rendering this list does not decrypt anything.
     llmCredentials: [LlmCredentialPayload!]!
@@ -367,6 +374,24 @@ type UserPayload {
     username: String
     userId: String
     message: String
+}
+
+# One account of this deployment, as the user directory shows it. Never the password hash,
+# never the LLM keys, never the threads - a name and a creation date.
+type UserSummary {
+    userId: ID!
+    username: String!
+    createdAt: String
+}
+
+# Whether self-service registration is open. A deployment fact, readable without a session.
+type RegistrationSettingsPayload {
+    # false = nobody may sign up; accounts are created by the operator.
+    enabled: Boolean!
+    # DISABLED | OPEN today; APPROVAL (an operator approves each account) is planned.
+    mode: String!
+    # What a refused registration says - shown by the UI verbatim.
+    message: String!
 }
 
 # ================= Helpers ===================

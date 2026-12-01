@@ -1,94 +1,60 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { fetchGraphQL, GET_CURRENT_USER_QUERY, LOGIN_MUTATION, REGISTER_MUTATION, LOGOUT_MUTATION } from '../constants';
+import React, { useRef } from 'react';
+import LoginForm from './LoginForm';
 
+/**
+ * The graph list, the account footer and the actions that change something.
+ *
+ * <p>The session comes from the app ({@code session}), not from here: this component and
+ * the chat panel and the builder all have to agree on who is signed in, and the app owns
+ * that state.</p>
+ *
+ * <p>What a guest may do is deliberately limited: browse the catalogue, open a graph, export
+ * it. What a guest may <em>not</em> do is change anything - create, edit, delete, import -
+ * and those buttons are shown disabled rather than hidden, so the feature is visible and its
+ * absence is explained by the title attribute instead of by a mystery.</p>
+ */
 export default function Sidebar({
     graphs, selected, collapsed, setCollapsed, onSelectGraph,
     copyGraphId, copiedGraph, handleDelete, realBalance,
-    onUserLoggedIn, onAuthStateChange, onOpenLlmSettings, hasPersonalKeys,
-    onExportGraph, onImportGraph
+    onUserLoggedIn, session, onOpenLlmSettings, hasPersonalKeys,
+    onExportGraph, onImportGraph, onOpenUsers
 }) {
-    const [isLoggedIn, setIsLoggedIn] = useState(false);
-    const [currentUser, setCurrentUser] = useState('');
-    const [showAuthForm, setShowAuthForm] = useState(false);
-    const [formUser, setFormUser] = useState('');
-    const [formPass, setFormPass] = useState('');
-    const [loading, setLoading] = useState(false);
-    const [message, setMessage] = useState('');
     // Hidden <input type="file"> behind the Import button; a file picker cannot be styled, so
     // it lives out of the layout and is clicked programmatically.
     const importInputRef = useRef(null);
 
-    // Report the session state upward: App needs it because personal LLM keys only exist
-    // for a signed-in user (the chat's "this will use the shared key" hint is meaningless
-    // for an anonymous visitor, who cannot have keys at all).
-    useEffect(() => { onAuthStateChange?.(isLoggedIn); }, [isLoggedIn, onAuthStateChange]);
+    // The session state is the app's; this component only reads it.
+    const isLoggedIn = session?.isAuthenticated ?? false;
+    const isChecking = session?.isChecking ?? false;
+    const currentUser = session?.username || '';
 
-    // Check session on mount
-    useEffect(() => {
-        fetchGraphQL(GET_CURRENT_USER_QUERY)
-            .then(data => {
-                if (data?.getCurrentUser?.username) {
-                    setIsLoggedIn(true);
-                    setCurrentUser(data.getCurrentUser.username);
-                }
-            })
-            .catch(err => {
-                console.warn("Session check failed:", err.message);
-                setIsLoggedIn(false);
-                setCurrentUser('');
-            });
-    }, []);
-
-    const handleAuth = async (isRegister) => {
-        if (!formUser.trim() || !formPass.trim()) return;
-        setLoading(true);
-        setMessage('');
-        try {
-            const query = isRegister ? REGISTER_MUTATION : LOGIN_MUTATION;
-            const data = await fetchGraphQL(query, { username: formUser, password: formPass });
-            const result = isRegister ? data.register : data.login;
-
-            if (result.success) {
-                setIsLoggedIn(true);
-                setCurrentUser(result.username);
-                setShowAuthForm(false);
-                setFormUser('');
-                setFormPass('');
-                if (onUserLoggedIn) onUserLoggedIn(); // Trigger sync
-            } else {
-                setMessage(result.message || 'Authentication failed');
-            }
-        } catch (err) {
-            setMessage(err.message);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleLogout = async () => {
-        try {
-            await fetchGraphQL(LOGOUT_MUTATION);
-            setIsLoggedIn(false);
-            setCurrentUser('');
-        } catch (err) {
-            console.error("Logout failed", err);
-        }
-    };
+    // A guest may look, but not touch: creating, importing, editing and deleting a graph all
+    // change a definition that every account shares, and the server refuses them anyway.
+    // The buttons stay visible and disabled - a hidden button would leave the visitor
+    // wondering whether the feature exists at all.
+    const editLocked = !isLoggedIn;
+    const lockTitle = editLocked ? 'Sign in to edit graphs' : '';
 
     return (
         <div className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
             <div className="sidebar-header">
                 <a href="help.html" style={{textDecoration: 'none', color: 'inherit'}}><h3>LangGraph</h3></a>
                 <div className="sidebar-actions">
-                    <button className="new-graph-btn" onClick={() => window.location.href = 'builder.html?isNew=true'}>
+                    <button
+                        className="new-graph-btn"
+                        title={lockTitle}
+                        disabled={editLocked}
+                        onClick={() => { if (!editLocked) window.location.href = 'builder.html?isNew=true'; }}
+                    >
                         {collapsed ? '+' : '+ New'}
                     </button>
                     {/* Import a graph from a previously exported .json file; it becomes a NEW
                         graph in the list (never an overwrite of an existing one). */}
                     <button
                         className="import-graph-btn"
-                        title="Import a graph from a .json file"
-                        onClick={() => importInputRef.current?.click()}
+                        title={editLocked ? 'Sign in to import a graph' : 'Import a graph from a .json file'}
+                        disabled={editLocked}
+                        onClick={() => { if (!editLocked) importInputRef.current?.click(); }}
                     >
                         {collapsed ? '⤓' : '⤓ Import'}
                     </button>
@@ -140,8 +106,21 @@ export default function Sidebar({
                         <div className="graph-actions" style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
                             <button className="icon-btn" title="Copy ID" onClick={(e) => { e.stopPropagation(); copyGraphId(g.graphId); }}>{copiedGraph === g.graphId ? '✅' : '📋'}</button>
                             <button className="icon-btn" title="Export as .json" onClick={(e) => { e.stopPropagation(); onExportGraph?.(g.graphId, g.graphName); }}>⬇</button>
-                            <button className="edit-btn" onClick={(e) => { e.stopPropagation(); window.location.href = `builder.html?graphId=${g.graphId}&graphName=${g.graphName}`; }}>Edit</button>
-                            <button className="delete-btn" onClick={(e) => handleDelete(e, g.graphId)}>✕</button>
+                            <button
+                                className="edit-btn"
+                                title={lockTitle}
+                                disabled={editLocked}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!editLocked) window.location.href = `builder.html?graphId=${g.graphId}&graphName=${g.graphName}`;
+                                }}
+                            >Edit</button>
+                            <button
+                                className="delete-btn"
+                                title={lockTitle}
+                                disabled={editLocked}
+                                onClick={(e) => { if (editLocked) return; handleDelete(e, g.graphId); }}
+                            >✕</button>
                         </div>
                     </div>
                 ))}
@@ -152,43 +131,36 @@ export default function Sidebar({
                 padding: '10px', borderTop: '1px solid #e0e0e0', background: '#f9fafb',
                 fontSize: '12px', transition: 'all 0.2s ease'
             }}>
-                {!isLoggedIn ? (
-                    !showAuthForm ? (
-                        <button
-                            onClick={() => setShowAuthForm(true)}
-                            style={{ width: '100%', padding: '8px', background: '#2196f3', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: '600', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-                        >
-                            🔒 Sign In to Save Chats
-                        </button>
-                    ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            <input
-                                placeholder="Username" value={formUser} onChange={e => setFormUser(e.target.value)}
-                                style={{ padding: '6px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '12px' }}
-                            />
-                            <input
-                                type="password" placeholder="Password" value={formPass} onChange={e => setFormPass(e.target.value)}
-                                style={{ padding: '6px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '12px' }}
-                                onKeyDown={e => e.key === 'Enter' && handleAuth(false)}
-                            />
-                            {message && <div style={{ color: '#c62828', fontSize: '11px' }}>{message}</div>}
-                            <div style={{ display: 'flex', gap: '4px' }}>
-                                <button onClick={() => handleAuth(false)} disabled={loading} style={{ flex: 1, padding: '6px', background: '#2196f3', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '11px' }}>
-                                    {loading ? '...' : 'Login'}
-                                </button>
-                                <button onClick={() => handleAuth(true)} disabled={loading} style={{ flex: 1, padding: '6px', background: '#4caf50', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '11px' }}>
-                                    {loading ? '...' : 'Register'}
-                                </button>
-                                <button onClick={() => { setShowAuthForm(false); setMessage(''); }} style={{ padding: '6px 10px', background: '#e0e0e0', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>✕</button>
-                            </div>
-                        </div>
-                    )
+                {isChecking ? (
+                    <div style={{ textAlign: 'center', color: '#999', fontSize: '11px', padding: '4px 0' }}>
+                        Checking session…
+                    </div>
+                ) : !isLoggedIn ? (
+                    /* The form is always open here - a guest has exactly one thing to do,
+                       and hiding it behind another click would only add a step. */
+                    <LoginForm
+                        session={session}
+                        compact
+                        onSignedIn={() => onUserLoggedIn?.()}
+                    />
                 ) : (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
                         <span style={{ fontWeight: '600', color: '#333', display: 'flex', alignItems: 'center', gap: '6px' }}>
                             👤 {currentUser}
                         </span>
                         <span style={{ display: 'flex', gap: '5px' }}>
+                            {/* The user directory: who else works in this deployment. */}
+                            <button
+                                onClick={() => onOpenUsers?.()}
+                                title="Users of this deployment"
+                                style={{
+                                    padding: '4px 8px', fontSize: '11px', fontWeight: '600',
+                                    border: '1px solid #90caf9', background: '#e3f2fd', color: '#1565c0',
+                                    borderRadius: '4px', cursor: 'pointer', whiteSpace: 'nowrap',
+                                }}
+                            >
+                                👥 Users
+                            </button>
                             {/* Opens the personal key manager. The dot marks "you have at least
                                 one key saved" - the account is paying for its own runs. */}
                             <button
@@ -204,7 +176,10 @@ export default function Sidebar({
                             >
                                 {hasPersonalKeys ? '🔑 Keys ●' : '🔑 Keys'}
                             </button>
-                            <button onClick={handleLogout} style={{ padding: '4px 10px', background: '#ffebee', color: '#c62828', border: '1px solid #ef9a9a', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: '600' }}>
+                            <button
+                                onClick={() => session.signOut()}
+                                style={{ padding: '4px 10px', background: '#ffebee', color: '#c62828', border: '1px solid #ef9a9a', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: '600' }}
+                            >
                                 Sign Out
                             </button>
                         </span>

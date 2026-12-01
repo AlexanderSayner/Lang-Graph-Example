@@ -2,6 +2,7 @@ package org.sandbox.langgraph.service.user;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.sandbox.langgraph.config.props.RegistrationProperties;
 import org.sandbox.langgraph.core.model.UserEntity;
 import org.sandbox.langgraph.core.model.UserThreadEntity;
 import org.sandbox.langgraph.core.repository.UserRepository;
@@ -10,6 +11,7 @@ import org.sandbox.langgraph.dto.graphql.payload.user.AuthPayload;
 import org.sandbox.langgraph.dto.graphql.payload.user.ClaimThreadInput;
 import org.sandbox.langgraph.dto.graphql.payload.user.ClaimThreadsPayload;
 import org.sandbox.langgraph.dto.graphql.payload.user.UserPayload;
+import org.sandbox.langgraph.dto.graphql.payload.user.UserSummary;
 import org.sandbox.langgraph.dto.graphql.payload.user.UserThread;
 import org.sandbox.langgraph.exception.LangGraphException;
 import org.sandbox.langgraph.security.CurrentUser;
@@ -35,8 +37,27 @@ public class UserService {
     private final UserThreadRepository threadRepository;
     private final PasswordEncoder passwordEncoder;
     private final CurrentUser currentUser;
+    private final RegistrationProperties registrationProperties;
 
+    /**
+     * Create an account - if the deployment allows it.
+     *
+     * <p>The registration switch is checked <b>first</b>, before the username is even looked
+     * up: a closed deployment must not leak whether a name is taken (that would turn the
+     * endpoint into an account oracle), and it must not create anything at all. The refusal
+     * carries the configured message, which is what the UI shows to the visitor.</p>
+     *
+     * <p>No session is opened for a refusal: the controller writes the security context only
+     * when {@code success} is true, so a closed deployment cannot end up with a half-signed-in
+     * caller.</p>
+     */
     public AuthPayload register(String username, String password) {
+        if (!registrationProperties.enabled()) {
+            log.info("Refused a registration for '{}': self-service registration is {}",
+                    username, registrationProperties.mode());
+            return new AuthPayload(false, registrationProperties.message(), null);
+        }
+
         if (userRepository.findByUsername(username).isPresent()) {
             return new AuthPayload(false, "Username already taken", null);
         }
@@ -50,6 +71,22 @@ public class UserService {
         establishSecurityContext(newUser);
 
         return new AuthPayload(true, "Registered and logged in", newUser.getUsername());
+    }
+
+    /**
+     * Every account, oldest first.
+     *
+     * <p>Only what an account is <em>named</em> by: the id, the name and when it was created.
+     * The password hash, the LLM keys and the threads stay in the database - this is a
+     * directory, not a dump.</p>
+     */
+    public List<UserSummary> listUsers() {
+        return userRepository.findAllByOrderByCreatedAtAsc().stream()
+                .map(user -> new UserSummary(
+                        user.getUserId().toString(),
+                        user.getUsername(),
+                        user.getCreatedAt() == null ? null : user.getCreatedAt().toString()))
+                .toList();
     }
 
     public AuthPayload login(String username, String password) {

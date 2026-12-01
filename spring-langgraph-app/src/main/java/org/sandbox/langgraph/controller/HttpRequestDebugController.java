@@ -10,12 +10,20 @@ import org.sandbox.langgraph.dto.web.HttpRequestOutput;
 import org.sandbox.langgraph.service.impl.HttpRequestExecutorServiceImpl;
 import org.springframework.graphql.data.method.annotation.Argument;
 import org.springframework.graphql.data.method.annotation.MutationMapping;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
 
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * The builder's "test this HTTP request" button.
+ *
+ * <p>Guarded like the rest of the editing surface: the request is fired by the server, so an
+ * anonymous caller would be able to make the deployment send traffic to any URL it can reach
+ * (an SSRF probe) and to see the answer. Only a signed-in account may do that.</p>
+ */
 @Controller
 @RequiredArgsConstructor
 @Slf4j
@@ -24,6 +32,7 @@ public class HttpRequestDebugController {
     private final HttpRequestExecutorServiceImpl httpRequestExecutor;
     private final ObjectMapper objectMapper;
 
+    @PreAuthorize("!isAnonymous()")
     @MutationMapping
     public HttpRequestDebugPayload debugHttpRequest(@Argument HttpRequestDebugInput input) {
         try {

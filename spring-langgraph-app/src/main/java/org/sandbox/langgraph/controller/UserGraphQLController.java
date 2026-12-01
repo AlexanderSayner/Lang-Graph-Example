@@ -4,13 +4,16 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.NonNull;
+import org.sandbox.langgraph.config.props.RegistrationProperties;
 import org.sandbox.langgraph.dto.graphql.payload.user.AuthPayload;
 import org.sandbox.langgraph.dto.graphql.payload.user.ClaimThreadInput;
 import org.sandbox.langgraph.dto.graphql.payload.user.ClaimThreadsPayload;
 import org.sandbox.langgraph.dto.graphql.payload.user.LlmBillingSettingsPayload;
 import org.sandbox.langgraph.dto.graphql.payload.user.LlmCredentialPayload;
+import org.sandbox.langgraph.dto.graphql.payload.user.RegistrationSettingsPayload;
 import org.sandbox.langgraph.dto.graphql.payload.user.SaveLlmCredentialInput;
 import org.sandbox.langgraph.dto.graphql.payload.user.UserPayload;
+import org.sandbox.langgraph.dto.graphql.payload.user.UserSummary;
 import org.sandbox.langgraph.dto.graphql.payload.user.UserThread;
 import org.sandbox.langgraph.security.CurrentUser;
 import org.sandbox.langgraph.security.SessionSecurityContext;
@@ -36,10 +39,40 @@ public class UserGraphQLController {
     private final CurrentUser currentUser;
     private final SessionSecurityContext sessionSecurityContext;
     private final LangGraphGrpcService langGraphService;
+    private final RegistrationProperties registrationProperties;
 
     @QueryMapping
     public @NonNull UserPayload getCurrentUser() {
         return userService.getCurrentUser();
+    }
+
+    /**
+     * Whether new accounts may be created, and what the refusal says.
+     *
+     * <p>Readable without a session on purpose: the sign-in form has to know whether to offer
+     * a Register button <em>before</em> anybody is signed in, and a deployment fact is not user
+     * data. The same answer the service would give is served here, so the UI and the server
+     * cannot disagree about it.</p>
+     */
+    @QueryMapping
+    public @NonNull RegistrationSettingsPayload registrationSettings() {
+        return new RegistrationSettingsPayload(
+                registrationProperties.enabled(),
+                registrationProperties.mode().name(),
+                registrationProperties.message());
+    }
+
+    /**
+     * The user directory.
+     *
+     * <p>Open to every signed-in account - it is a directory of names, nothing more (no hash,
+     * no keys, no threads). It exists so that an account holder can see who else works in the
+     * same deployment.</p>
+     */
+    @PreAuthorize("!isAnonymous()")
+    @QueryMapping
+    public @NonNull List<UserSummary> users() {
+        return userService.listUsers();
     }
 
     // --- Public Auth Mutations ---

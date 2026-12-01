@@ -39,6 +39,32 @@ keys), so `@EnableMethodSecurity` in `SecurityConfig` has to stay enabled - and 
 `!isAnonymous()` rather than `isAuthenticated()`, because Spring Security reports an anonymous
 `AuthenticationToken` as authenticated.
 
+### What needs an account, and what does not
+
+The transport is open; the *operations* are not. The rule is simple: **reading is open,
+spending and changing are not.**
+
+| Operation | Anonymous | Signed in |
+|---|---|---|
+| `listGraphs`, `getGraphView` (the catalogue and a graph's definition) | ✅ | ✅ |
+| `llmModels`, `llmBillingSettings`, `registrationSettings` (deployment facts) | ✅ | ✅ |
+| `login`, `register`, `getCurrentUser` | ✅ | ✅ |
+| `executeGraph`, `executeGraphStream`, `askCopilot` (the chat) | ❌ `UNAUTHENTICATED` | ✅ |
+| `getGraphState`, `getExecutionHistory` (the conversation's history) | ❌ | ✅ |
+| `buildGraph`, `saveGraphCoordinates`, `deleteGraph` (editing) | ❌ | ✅ |
+| `debugHttpRequest` (the builder's "test this request") | ❌ | ✅ |
+| `getYandexBalance` (the operator's own balance) | ❌ | ✅ |
+| `users` (the user directory) | ❌ | ✅ |
+| `llmCredentials`, threads, personal keys | ❌ | ✅ |
+
+The guards live on the controller methods, not in the filter chain: `/graphql` has to stay
+`permitAll` so that `login` and `register` are reachable at all, and the WebSocket handshake
+(`/graphql/ws`) is `authenticated()` because a subscription has no field-level guard to fall
+back on - the handshake is the only place where the session cookie can be checked.
+
+`GraphQlEndpointAuthTest` pins this table by reflection, so an operation that loses its
+`@PreAuthorize` fails the build instead of quietly becoming anonymous.
+
 * `login` and `register` write the `SecurityContext` into the HTTP session **explicitly**
   (`SessionSecurityContext`, through the `SecurityContextRepository` bean). Spring Security 7
   defaults to `requireExplicitSave = true` and never saves a context for you: setting only the
@@ -54,6 +80,44 @@ keys), so `@EnableMethodSecurity` in `SecurityConfig` has to stay enabled - and 
   would leave a live cookie behind.
 * A rejected call answers `{"message": "Authentication required", "extensions": {"code":
   "UNAUTHENTICATED"}}`, never "Internal server error".
+
+### Registration is closed by default
+
+`app.registration.mode` decides whether a visitor may create an account:
+
+* `DISABLED` (**the default**) - nobody may sign up. `register` refuses with the configured
+  message, and the UI hides its Register button. Accounts are granted by the operator.
+* `OPEN` - self-service registration, as it was before.
+
+The check is in the service, not only in the UI: the button is a courtesy, the refusal is the
+rule. The refusal also happens *before* the username is looked up, so a closed deployment does
+not answer "that name is taken" to a stranger.
+
+Why closed: every account can spend the operator's LLM credits, and an open signup on a public
+domain is an invitation to a spam wave of accounts. The way IN is the operator account below.
+A third mode, `APPROVAL` (an operator approves each account by hand), is planned - it needs a
+`status` column on `app.users`, roles and an admin surface, which is one decision, so it is not
+half-implemented here.
+
+### The operator's account
+
+`app.admin.username` / `app.admin.password` create one account on startup and (re)set its
+password on **every** start, so it can never drift and can never lock the operator out.
+
+* Both halves are required. With them unset, `AdminAccountInitializer` does nothing at all -
+  no account, no password read, no behaviour change. An account with a default password that
+  nobody asked for would be a back door, not a feature.
+* It is an ordinary account: `ROLE_USER`, an ordinary id, no rights the other accounts do not
+  have, and it appears in the user directory like everybody else. It only guarantees that
+  *somebody* can get in.
+* Changing the password takes effect at the next restart, not at the next request - the value
+  lives in the environment, never in a database row.
+
+### The user directory
+
+`users` lists every account of the deployment (id, name, creation date) to any signed-in
+account. It is a directory, not a dump: the password hash, the personal LLM keys and the
+threads never leave the database.
 
 ## B2B gRPC API (`external.v1`)
 
@@ -453,4 +517,8 @@ mutation DeleteGraph {
 | `B2B_ALLOWED_GRAPHS` | Graph scope of the default caller: exact ids, `prefix-*`, or `*` for every graph. Empty = no graph (fail closed). | `*` |
 | `DOCUMENT_MAX_FILE_SIZE` | Largest single document accepted by `POST /api/documents`. | `10MB` |
 | `DOCUMENT_MAX_REQUEST_SIZE` | Largest multipart request; keep it above the file size so the *file* limit is what reports the error. | `12MB` |
+| `APP_REGISTRATION_MODE` | `DISABLED` = nobody may sign up (accounts are granted by the operator); `OPEN` = self-service registration. | `DISABLED` |
+| `APP_REGISTRATION_MESSAGE` | What a refused registration says; the UI shows it verbatim. | *"Registration is closed. Ask the administrator for an account."* |
+| `APP_ADMIN_USERNAME` | Name of the operator's account, created on startup. Unset = no such account. | *(blank)* |
+| `APP_ADMIN_PASSWORD` | Its password, (re)set on every startup. Unset = no such account. | *(blank)* |
 

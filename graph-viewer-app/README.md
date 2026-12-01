@@ -211,3 +211,52 @@ guessing it:
   hold a personal key for it — expect llmBilling: user below."*
 
 Anonymous visitors never see the first warning: they have no account to hold a key in.
+
+## Accounts: the chat and the editor are closed to guests
+
+A guest may **look** at the app: the catalogue, a graph's definition, and the export button.
+Everything that spends something or changes something needs an account, and the server
+enforces it per field — the UI only mirrors it:
+
+- the **chat** (running a graph), the **copilot** and the **history** are behind a sign-in
+  form (`components/ChatPanel.jsx` renders a gate instead of the composer);
+- the **builder** (`builder.html`) is behind a full-page gate: a guest never even loads the
+  definition, and every save, import, export and HTTP test is refused;
+- the sidebar's **+ New**, **⤓ Import**, **Edit** and **✕** are shown *disabled* rather than
+  hidden — the feature stays visible and the title says what is missing;
+- dragging a node in the viewer is an edit (the position is saved into the shared
+  definition), so the canvas is not draggable for a guest;
+- the deployment's Yandex balance is only fetched for a signed-in account.
+
+The session lives in one hook, `useSession()` (`src/utils/session.js`), shared by the viewer
+and the builder - they are two independent React roots that have to agree on who is calling.
+It distinguishes three states: `checking` (the answer is not in yet - nothing is decided yet),
+`anonymous` and `authenticated`.
+
+When a request comes back with `UNAUTHENTICATED` (the session expired under the user), the UI
+does not show it as a failed run: it re-checks the session, closes the chat and asks again.
+
+## The user directory
+
+**👥 Users** in the sidebar footer opens a list of every account of the deployment - name,
+creation date and a short id, with the current account marked *you*. The server answers with
+exactly those fields (`UserSummary`): the password hash, the personal LLM keys and the threads
+never leave the database.
+
+## Registration is closed by default
+
+The sign-in form shows a Register button only when the deployment allows self-service
+registration (`registrationSettings.enabled`). A closed deployment says why instead, using the
+operator's own wording (`APP_REGISTRATION_MESSAGE`) - and the server refuses a registration
+anyway, so the button is a courtesy, not the rule.
+
+### The operator's account
+
+With registration closed, the way in is the operator's account: it is created on the Spring
+service's startup and its password is (re)set to the configured value on every start. From
+the browser it is an ordinary sign-in - it shows up in the user directory like every other
+account and has no rights the others do not have.
+
+The account itself is server-side configuration (`APP_ADMIN_USERNAME` /
+`APP_ADMIN_PASSWORD`); the browser never learns anything about it beyond what the
+`registrationSettings` query tells the sign-in form.

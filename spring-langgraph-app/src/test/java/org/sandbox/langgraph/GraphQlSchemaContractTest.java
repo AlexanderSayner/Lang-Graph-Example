@@ -178,6 +178,32 @@ class GraphQlSchemaContractTest {
         assertThat(fieldTypeName(schema, "CancelGraphExecutionPayload", "message")).isEqualTo("String");
     }
 
+    @Test
+    @DisplayName("The user directory and the registration switch are exposed for the UI")
+    void accountsQueriesAreExposed() throws Exception {
+        GraphQLSchema schema = buildSchema();
+
+        // The directory: who else works in this deployment. The UI lists it in a modal, so
+        // the query and its three fields have to stay available.
+        assertThat(schema.getQueryType().getField("users")).isNotNull();
+        assertThat(fieldTypeName(schema, "Query", "users")).isEqualTo("UserSummary");
+        assertThat(fieldTypeName(schema, "UserSummary", "userId")).isEqualTo("ID");
+        assertThat(fieldTypeName(schema, "UserSummary", "username")).isEqualTo("String");
+        assertThat(fieldTypeName(schema, "UserSummary", "createdAt")).isEqualTo("String");
+
+        // The registration switch: the sign-in form needs it BEFORE anybody is signed in, so
+        // it must stay a session-free query.
+        assertThat(schema.getQueryType().getField("registrationSettings")).isNotNull();
+        assertThat(fieldTypeName(schema, "Query", "registrationSettings"))
+                .isEqualTo("RegistrationSettingsPayload");
+        assertThat(fieldTypeName(schema, "RegistrationSettingsPayload", "enabled"))
+                .isEqualTo("Boolean");
+        assertThat(fieldTypeName(schema, "RegistrationSettingsPayload", "mode"))
+                .isEqualTo("String");
+        assertThat(fieldTypeName(schema, "RegistrationSettingsPayload", "message"))
+                .isEqualTo("String");
+    }
+
     private static List<String> enumValues(GraphQLSchema schema, String typeName) {
         GraphQLEnumType enumType = schema.getTypeAs(typeName);
         assertThat(enumType)

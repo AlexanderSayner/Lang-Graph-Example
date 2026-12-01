@@ -4,6 +4,27 @@
 > requests — authentication headers, thread scoping and running a graph on your own LLM keys
 > are covered in [B2B_INTEGRATION.md](B2B_INTEGRATION.md).
 
+> **The examples below need a session.** Building, running and editing a graph belong to an
+> account: an anonymous call is refused with
+> `{"message": "Authentication required", "extensions": {"code": "UNAUTHENTICATED"}}`.
+> Sign in first and keep the cookie:
+>
+> ```bash
+> # 1. log in and keep the session cookie in a jar
+> curl -s -c cookies.txt -X POST http://localhost:9191/graphql \
+>   -H 'Content-Type: application/json' \
+>   -d '{"query": "mutation { login(username: \"alice\", password: \"secret\") { success username } }"}'
+>
+> # 2. now send the cookie with every request
+> curl -s -b cookies.txt -X POST http://localhost:9191/graphql \
+>   -H 'Content-Type: application/json' \
+>   -d '{"query": "mutation { buildGraph(input: ...) { success } }"}'
+> ```
+>
+> Reading the catalogue (`listGraphs`, `getGraphView`) stays open to anonymous callers.
+> Note that **registration itself is closed by default** — see
+> [README.md](README.md) → *Registration is closed by default*.
+
 #### Build graph 
 ```http request
 POST http://localhost:9191/graphql
