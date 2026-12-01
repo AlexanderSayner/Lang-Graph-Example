@@ -25,6 +25,7 @@ import org.springframework.graphql.data.method.annotation.Argument;
 import org.springframework.graphql.data.method.annotation.MutationMapping;
 import org.springframework.graphql.data.method.annotation.QueryMapping;
 import org.springframework.graphql.data.method.annotation.SubscriptionMapping;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
 import org.springframework.validation.annotation.Validated;
 import reactor.core.publisher.Mono;
@@ -33,6 +34,28 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * The graph operations the UI drives.
+ *
+ * <p><b>Who may call what.</b> Reading a graph (its list and its definition) is open -
+ * that is the catalogue, and it is what makes the app browsable without an account. Everything
+ * that <em>spends</em> something or <em>changes</em> something is not:</p>
+ * <ul>
+ *   <li>the chat - {@code executeGraph}, {@code executeGraphStream}, {@code askCopilot},
+ *       {@code cancelGraphExecution}, {@code rewindGraph}, {@code updateGraphState} - runs a
+ *       graph, which costs the operator LLM credits and writes checkpoints;</li>
+ *   <li>the history reads ({@code getGraphState}, {@code getExecutionHistory}) belong to the
+ *       same conversation, so they travel with it;</li>
+ *   <li>the edits - {@code buildGraph}, {@code saveGraphCoordinates}, {@code deleteGraph} -
+ *       change a definition that every account shares.</li>
+ * </ul>
+ *
+ * <p>The guards are {@code @PreAuthorize("!isAnonymous()")} and not
+ * {@code isAuthenticated()}: Spring Security reports an anonymous {@code AuthenticationToken}
+ * as authenticated, so the latter would wave a signed-out caller straight through to the
+ * service, where it would fail with a 500 instead of a refusal. An anonymous caller gets
+ * {@code UNAUTHENTICATED} / "Authentication required" (see {@code GraphQlExceptionHandler}).</p>
+ */
 @Controller
 @RequiredArgsConstructor
 @Validated
@@ -47,15 +70,15 @@ public class LangGraphController {
     private final CopilotService copilotService;
     private final GraphExecutionAggregator aggregator;
 
+    // Reading a graph is open: the catalogue is what a visitor may browse without an account.
+
     @QueryMapping
     public @NonNull GraphListPayload listGraphs(@Argument int pageSize, @Argument String pageToken) {
         return langGraphService.listGraphs(pageSize, pageToken);
     }
 
-    @QueryMapping
-    public @NonNull GraphStatePayload getGraphState(@Argument String graphId, @Argument String threadId) {
-        return langGraphService.getGraphState(graphId, threadId);
-    }
+    // The definition of a graph is public too: it is the catalogue a visitor browses, and
+    // nothing in it is secret - no credentials, no keys.
 
     @QueryMapping
     public @NonNull GraphViewPayload getGraphView(@Argument String graphId) {
@@ -64,6 +87,16 @@ public class LangGraphController {
         return graphStorageMapper.toPayload(graph);
     }
 
+    // The chat and the history that belongs to it: one account's conversation is nobody
+    // else's business, and a run costs the operator real money.
+
+    @PreAuthorize("!isAnonymous()")
+    @QueryMapping
+    public @NonNull GraphStatePayload getGraphState(@Argument String graphId, @Argument String threadId) {
+        return langGraphService.getGraphState(graphId, threadId);
+    }
+
+    @PreAuthorize("!isAnonymous()")
     @QueryMapping
     public @NonNull GraphHistoryPayload getExecutionHistory(@Argument String graphId, @Argument String threadId) {
         log.info("Getting execution history for: '{}'-'{}'", graphId, threadId);
@@ -75,12 +108,17 @@ public class LangGraphController {
         return langGraphService.listLlmModels(provider);
     }
 
+    // Editing: a graph definition is shared by every account, so writing one is a change
+    // and not a read.
+
+    @PreAuthorize("!isAnonymous()")
     @MutationMapping
     public @NonNull BuildGraphPayload buildGraph(@Valid @Argument BuildGraphInput input) {
         log.info("Building graph mutation: {}", input.graphId());
         return langGraphService.buildGraph(input);
     }
 
+    @PreAuthorize("!isAnonymous()")
     @MutationMapping
     public Mono<@NonNull ExecuteGraphPayload> executeGraph(@Valid @Argument ExecuteGraphInput input) {
         log.info("Executing graph: {}", input.graphId());
@@ -104,24 +142,28 @@ public class LangGraphController {
                 });
     }
 
+    @PreAuthorize("!isAnonymous()")
     @SubscriptionMapping
     public Publisher<GraphExecutionEventPayload> executeGraphStream(@Valid @Argument ExecuteGraphInput input) {
         log.info("Streaming graph execution: {}", input.graphId());
         return langGraphService.executeGraphStream(input, true);
     }
 
+    @PreAuthorize("!isAnonymous()")
     @MutationMapping
     public @NonNull UpdateGraphStatePayload updateGraphState(@Valid @Argument UpdateGraphStateInput input) {
         log.info("Updating graph state: {}", input.graphId());
         return langGraphService.updateGraphState(input);
     }
 
+    @PreAuthorize("!isAnonymous()")
     @MutationMapping
     public @NonNull DeleteGraphPayload deleteGraph(@Argument String graphId) {
         log.info("Deleting graph: {}", graphId);
         return langGraphService.deleteGraph(graphId);
     }
 
+    @PreAuthorize("!isAnonymous()")
     @MutationMapping
     public @NonNull CancelGraphExecutionPayload cancelGraphExecution(
             @Argument String graphId,
@@ -130,6 +172,7 @@ public class LangGraphController {
         return langGraphService.cancelGraphExecution(graphId, threadId);
     }
 
+    @PreAuthorize("!isAnonymous()")
     @MutationMapping
     public @NonNull RewindGraphPayload rewindGraph(@Argument String graphId,
                                                    @Argument String threadId,
@@ -139,6 +182,7 @@ public class LangGraphController {
         return langGraphService.rewindGraph(graphId, threadId, stateJson, targetNodeId);
     }
 
+    @PreAuthorize("!isAnonymous()")
     @MutationMapping
     public @NonNull GraphViewPayload saveGraphCoordinates(
             @Argument String graphId,
@@ -167,6 +211,7 @@ public class LangGraphController {
         }
     }
 
+    @PreAuthorize("!isAnonymous()")
     @MutationMapping
     public @NonNull CopilotGraphPayload askCopilot(
             @Argument String graphId,

@@ -364,6 +364,11 @@ subscription {
 
 #### Register / Login
 
+> **Registration is closed by default.** `register` refuses unless the deployment is set to
+> `APP_REGISTRATION_MODE=OPEN`; accounts are granted by the operator (see *Registration is
+> closed by default* below). `login` always works - it is how an existing account gets a
+> session.
+
 ```graphql
 mutation {
   login(username: "alice", password: "secret") {
@@ -374,7 +379,20 @@ mutation {
 }
 ```
 
+#### Who is signed in, and who else is
+
+```graphql
+query {
+  getCurrentUser { success username userId }
+  # Every account of this deployment - requires a session.
+  users { userId username createdAt }
+}
+```
+
 #### Ask the Copilot
+
+> The copilot is part of the chat, so it needs a session: an anonymous call is refused with
+> `UNAUTHENTICATED`.
 
 ```graphql
 mutation {
@@ -681,7 +699,7 @@ into `~/myapp.env` on every deploy; unset values fall back to `FALLBACK` / `true
 | `LLM_SERVICE_KEY_ENABLED` (Python) | `true` | `true` | `true` | `false` |
 | signed-in user, **has** a key for the node's provider | shared key | their key, `llmBilling: "user"` | their key | their key |
 | signed-in user, **has none** | shared key, `"service"` | shared key, `"service"` | refused: *No personal API key saved for provider 'x' …* | refused |
-| anonymous `/graphql` run | shared key | shared key | shared key | **refused at the API edge** |
+| anonymous `/graphql` run | **refused at the API edge** | **refused at the API edge** | **refused at the API edge** | **refused at the API edge** |
 | B2B gRPC call | shared key, or its own `llm_credentials_json` if sent | same | its own keys, **refused without them** | its own keys, **refused without them** |
 | someone reaching the Python gRPC port directly | shared key | shared key | shared key | **refused inside the engine** |
 
@@ -690,6 +708,16 @@ reports `null`. Every run logs `run <id> user=<id|anonymous> … tokens=… bill
 when `service`), so nothing is subsidised silently. Every policy is inert (fail-open) while
 the master key is blank — nobody could own a key then, so `REQUIRE`/`PERSONAL_ONLY` would
 otherwise refuse every run of a deployment where the feature is off.
+
+> **An anonymous `/graphql` run is refused in every mode** — the LLM policy is no longer what
+> decides it. The chat belongs to an account: `executeGraph`, `executeGraphStream` and
+> `askCopilot` carry `@PreAuthorize("!isAnonymous()")` and answer an anonymous caller with
+> `UNAUTHENTICATED` / *"Authentication required"* before the engine is ever contacted. The
+> same holds for the editing operations (`buildGraph`, `saveGraphCoordinates`,
+> `deleteGraph`) and for the conversation's history. Reading the catalogue (`listGraphs`,
+> `getGraphView`) stays open — browsing is not spending. See
+> [spring-langgraph-app/README.md](spring-langgraph-app/README.md) → *What needs an account,
+> and what does not*.
 
 ### Switching the shared key off entirely (mode 4)
 
@@ -749,6 +777,71 @@ What changes in practice:
   default out loud before the run (*"runs on the server default provider **yandex** — your
   saved keys don't cover it"*), turns green ✅ when a saved key does cover it, and picking a
   provider in the builder is what makes a saved key apply.
+
+## Registration is closed by default
+
+A public deployment must not let anybody sign up: every account can spend the operator's LLM
+credits, and an open signup on a public domain is an invitation to a spam wave of junk
+accounts. So **self-service registration is off by default** and accounts are granted by the
+operator.
+
+| `APP_REGISTRATION_MODE` | What happens |
+|---|---|
+| `DISABLED` (default) | `register` refuses with the configured message; the UI hides its Register button and shows why. |
+| `OPEN` | Self-service registration, as it was before. |
+
+The refusal happens in the service, not only in the UI — the button is a courtesy, the refusal
+is the rule — and it happens *before* the username is looked up, so a closed deployment does
+not answer *"that name is taken"* to a stranger.
+
+**Bootstrapping the first account** — use the operator account below; it needs no signup
+form and no round trip through the UI.
+
+**Planned:** an `APPROVAL` mode, where a self-service registration becomes a *request* that
+the operator approves by hand. It needs a `status` column on `app.users`, roles and an admin
+surface — one decision, so it is not half-implemented yet.
+
+### The operator's account: the way in
+
+A deployment with closed registration still needs a way IN. `app.admin.username` /
+`app.admin.password` provide one: the account is created on the Spring service's startup, and
+its password is (re)set to the configured value on **every** start — so it can never drift and
+can never lock the operator out.
+
+| | |
+|---|---|
+| `APP_ADMIN_USERNAME` | The name of the account. Unset = no such account at all. |
+| `APP_ADMIN_PASSWORD` | Its password. Unset = no such account at all. |
+
+**Both halves are required.** With them unset nothing happens: no account is created, no
+password is read, and the deployment behaves exactly as before. That is deliberate — an
+account with a default password that nobody asked for is a back door, not a feature.
+
+What it is *not*: an escalation. The account is an ordinary `ROLE_USER` with an ordinary id,
+it has no rights the other accounts do not have, and it shows up in the user directory like
+everybody else. It only guarantees that *somebody* can get in.
+
+Changing the password takes effect at the **next restart** of the Spring service, not at the
+next request — the value lives in the environment, never in a database row.
+
+In the deployed setup the password is the GitHub **secret** `APP_ADMIN_PASSWORD` and the name
+is the **variable** `APP_ADMIN_USERNAME` (default `Alex`), so the name can be changed without
+touching the secrets.
+
+### Who may use the app
+
+| | Anonymous | Signed in |
+|---|---|---|
+| Browse the catalogue, open a graph, export it | ✅ | ✅ |
+| Chat with a graph, the copilot, the history | ❌ | ✅ |
+| Create, edit, delete a graph | ❌ | ✅ |
+| The user directory (**👥 Users** in the sidebar) | ❌ | ✅ |
+| The deployment's Yandex balance | ❌ | ✅ |
+| Personal LLM keys, threads | ❌ | ✅ |
+
+The server enforces this per field (`@PreAuthorize("!isAnonymous()")`), so it holds no matter
+what the browser does. An anonymous call is refused with `UNAUTHENTICATED` / *"Authentication
+required"*.
 
 ### Troubleshooting
 

@@ -69,12 +69,29 @@ export const fetchGraphQL = async (query, variables, options = {}) => {
             console.warn(`[graphql] using endpoint ${url}`);
             resolvedApiUrl = url;
         }
-        if (json.errors) throw new Error(json.errors[0].message); // GraphQL-level error, not transport
+        if (json.errors) {
+            // The server's error code travels with the message: "UNAUTHENTICATED" is what
+            // tells the UI that the session expired (rather than that the request was bad),
+            // and "INVALID_ARGUMENT" that the graph itself is at fault.
+            const first = json.errors[0] || {};
+            const error = new Error(first.message || 'GraphQL error');
+            error.code = first.extensions?.code || null;
+            throw error;
+        }
         return json.data;
     }
 
     throw new Error(`GraphQL request failed. Tried: ${problems.join(' | ')}`);
 };
+
+/**
+ * True when the server refused the call because nobody is signed in.
+ *
+ * <p>The server answers an anonymous call with `UNAUTHENTICATED` ("Authentication required")
+ * - see `GraphQlExceptionHandler`. The UI uses this to send the visitor back to the sign-in
+ * form instead of showing a raw server message as if the request itself had failed.</p>
+ */
+export const isAuthError = (err) => err?.code === 'UNAUTHENTICATED';
 
 // --- Document upload ---------------------------------------------------------------
 //
@@ -161,6 +178,30 @@ export const REGISTER_MUTATION = `
 `;
 
 export const LOGOUT_MUTATION = `mutation { logout }`;
+
+// The user directory: every account of this deployment, by name and creation date.
+// Requires a session - the server refuses an anonymous caller.
+export const USERS_QUERY = `
+    query {
+        users {
+            userId
+            username
+            createdAt
+        }
+    }
+`;
+
+// Whether self-service registration is open. Readable without a session (it is a deployment
+// fact), so the sign-in form can hide its Register button before anybody signs in.
+export const REGISTRATION_SETTINGS_QUERY = `
+    query {
+        registrationSettings {
+            enabled
+            mode
+            message
+        }
+    }
+`;
 
 // --- Personal LLM API keys ---
 //

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
-import { getUnsyncedThreads, addLocalThread } from './utils/localThreadStore';
+import { getUnsyncedThreads, addLocalThread, markThreadsAsSynced } from './utils/localThreadStore';
+import { useSession } from './utils/session';
 import ReactFlow, { Background, Controls, applyNodeChanges, applyEdgeChanges, MarkerType } from 'reactflow';
 import dagre from 'dagre';
 
@@ -13,12 +14,13 @@ import {
     CLAIM_THREADS_MUTATION, LLM_CREDENTIALS_QUERY, LLM_BILLING_SETTINGS_QUERY,
     collectGraphProviders, collectGraphLlm, normalizeProviderId,
     documentSlots, documentContextFor, layoutGraph, NODE_TYPES, EXECUTION_EVENT_TYPES,
-    nodeClassName, uploadDocument, exportGraphFile, importGraphFile
+    nodeClassName, uploadDocument, exportGraphFile, importGraphFile, isAuthError
 } from './constants';
 import CopilotTab from './copilot';
 import Sidebar from './components/Sidebar';
 import ChatPanel from './components/ChatPanel';
 import LlmSettings from './components/LlmSettings';
+import UsersModal from './components/UsersModal';
 import StateModal from './components/StateModal';
 import { Toast, useToast } from './components/Toast';
 
@@ -47,6 +49,26 @@ function App() {
     const [aligning, setAligning] = useState(false); // "Auto Layout" request in flight
     const [layoutDir, setLayoutDir] = useState('TB'); // 'TB' top->bottom, 'LR' left->right
     const { toast, showToast, dismissToast } = useToast();
+
+    // --- The session ------------------------------------------------------------------
+    // One hook owns the whole "who is calling?" question, because the chat, the editor and
+    // the sidebar must never disagree about it. It also decides what this tab may do: the
+    // chat and the editor are closed to a guest, and the personal keys exist only for a
+    // signed-in account.
+    const session = useSession();
+    const isLoggedIn = session.isAuthenticated;
+
+    // The chat and the editor are closed to a guest. The server refuses those calls with
+    // UNAUTHENTICATED, but the UI says it first: a toast next to a working screen beats an
+    // error message after a request that was never going to succeed.
+    //
+    // Declared here, right below the toast it uses, so that every handler below - including
+    // the ones defined further up - can use it.
+    const requireAccount = useCallback((what) => {
+        if (isLoggedIn) return true;
+        showToast(`Sign in to ${what}.`, 'error', 4000);
+        return false;
+    }, [isLoggedIn, showToast]);
 
     const [nodes, setNodes] = useState([]);
     const onNodesChange = useCallback(
@@ -89,13 +111,21 @@ function App() {
     // The browser never sees a key (it is encrypted server-side on save and only a masked
     // hint comes back); it only needs to know WHICH providers the account holds a key for,
     // so a run that is about to bill the shared service key can say so before it happens.
-    const [isLoggedIn, setIsLoggedIn] = useState(false);
     const [savedKeyProviders, setSavedKeyProviders] = useState([]);
     const [graphProviders, setGraphProviders] = useState([]);
     // What the graph itself declares as its LLM (graph config + per-node overrides), kept in
     // step with `graphProviders` so the canvas badge can never describe a previous graph.
     const [graphLlm, setGraphLlm] = useState({ provider: '', model: '', nodeOverrides: [] });
     const [showLlmSettings, setShowLlmSettings] = useState(false);
+    // The user directory: who else works in this deployment.
+    const [showUsers, setShowUsers] = useState(false);
+
+    // A refusal because the session expired is not a failed run - it is a sign-in prompt.
+    // The chat shows the form again, so the visitor only has to sign in and try again.
+    const handleAuthFailure = useCallback(async (err) => {
+        await session.handleAuthFailure();
+        showToast('Your session has expired. Please sign in again.', 'error', 6000);
+    }, [session, showToast]);
 
     const loadSavedKeys = async () => {
         try {
@@ -493,6 +523,7 @@ function App() {
     // Create a graph from a downloaded file. importGraphFile mints a fresh graph id, so the
     // result is always a NEW graph and an import can never overwrite the one the file came from.
     const handleImportGraph = async (file) => {
+        if (!requireAccount('import a graph')) return;
         try {
             const { graphId, graphName, nodeCount } = await importGraphFile(file);
             await loadGraphList(true);   // silent: no list flash just before the new graph opens
@@ -633,17 +664,51 @@ function App() {
 
     }, [activeNodeIds, rewindOriginNodeId, selectedNodeId, selectedEdge]);
 
+    // The operator's balance is the operator's money, and the server refuses an anonymous
+    // caller - so it is only asked for when somebody is signed in. Asking anyway would put
+    // an AccessDenied line in the server log on every guest's page load.
     useEffect(() => {
+        if (!isLoggedIn) {
+            setRealBalance(null);
+            return;
+        }
+        let alive = true;
         fetchGraphQL(BALANCE_QUERY)
             .then(d => {
+                if (!alive) return;
                 if (d.getYandexBalance.success) {
                     setRealBalance(d.getYandexBalance);
                 } else {
                     console.warn("Yandex balance fetch failed:", d.getYandexBalance.errorMessage);
                 }
             })
-            .catch(err => console.error("Failed to fetch balance:", err));
-    }, []);
+            .catch(err => {
+                if (alive) console.error("Failed to fetch balance:", err.message);
+            });
+        return () => { alive = false; };
+    }, [isLoggedIn]);
+
+    // Signing out empties the tab. A conversation, an attachment and the key list belong to
+    // the account that owned them: leaving them on screen would show the next visitor of
+    // this tab somebody else's work.
+    const wasLoggedInRef = useRef(false);
+    useEffect(() => {
+        if (wasLoggedInRef.current && !isLoggedIn) {
+            setMessages([]);
+            setHistoryItems([]);
+            setCopilotMessages([]);
+            setActiveNodeIds(new Set());
+            setAttachments({});
+            setAttachmentUploading({});
+            setAttachmentError({});
+            setSavedKeyProviders([]);
+            setGraphProviders([]);
+            setGraphLlm({ provider: '', model: '', nodeOverrides: [] });
+            setModalData(null);
+            setRealBalance(null);
+        }
+        wasLoggedInRef.current = isLoggedIn;
+    }, [isLoggedIn]);
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -665,6 +730,7 @@ function App() {
         // Reset the picker so choosing the SAME file twice still fires a change event.
         event.target.value = '';
         if (!file) return;
+        if (!requireAccount('attach a file')) return;
 
         setAttachments(prev => ({ ...prev, [refKey]: null }));
         setAttachmentError(prev => ({ ...prev, [refKey]: null }));
@@ -694,6 +760,7 @@ function App() {
 
     const handleExecute = async () => {
         if (!input.trim() || !selected) return;
+        if (!requireAccount('use the chat')) return;
 
         addLocalThread(threadId, selected, `Chat on ${selected.slice(0, 8)}...`);
 
@@ -778,6 +845,11 @@ function App() {
                 // leave this request's cleanup to the finally block below.
                 return;
             }
+            if (isAuthError(err)) {
+                // The session expired under the user: close the chat and ask again.
+                await handleAuthFailure(err);
+                return;
+            }
             setMessages(prev => [...prev, { type: 'error', text: "Error: " + err.message }]);
             setGraphStatus('idle');
         } finally {
@@ -812,6 +884,7 @@ function App() {
 
     const handleSaveLayout = async () => {
         if (!renderState.graphId) return;
+        if (!requireAccount('save the layout')) return;
         const positions = nodes.map(n => ({ nodeId: n.id, x: n.position.x, y: n.position.y }));
         await fetchGraphQL(SAVE_MUTATION, { graphId: renderState.graphId, positions });
         // The layout changed, so the remembered viewport is outdated - refit on the next open.
@@ -825,6 +898,7 @@ function App() {
     // whole arrangement changes.
     const handleAutoLayout = async () => {
         if (!renderState.graphId || !nodes.length || aligning) return;
+        if (!requireAccount('change the layout')) return;
         setAligning(true);
         try {
             const aligned = layoutGraph(nodes, edges, layoutDir);
@@ -849,6 +923,7 @@ function App() {
 
     const handleDelete = async (e, id) => {
         e.stopPropagation();
+        if (!requireAccount('delete a graph')) return;
         if(!window.confirm("Delete?")) return;
         await fetchGraphQL(DELETE_MUTATION, { graphId: id });
         setGraphs(prev => prev.filter(g => g.graphId !== id));
@@ -904,6 +979,7 @@ function App() {
 
     // --- Rewind Logic ---
     const handleRewind = async (stateJson, nodeId) => {
+        if (!requireAccount('replay a step')) return;
         if (!window.confirm("Rewind to this state? You can then send a new message to continue from here.")) return;
 
         try {
@@ -938,6 +1014,7 @@ function App() {
 
     const handleCopilotSend = async () => {
         if (!copilotInput.trim() || !selected) return;
+        if (!requireAccount('use the copilot')) return;
 
         const userText = copilotInput;
 
@@ -999,8 +1076,9 @@ function App() {
                 copyGraphId={copyGraphId} copiedGraph={copiedGraph} handleDelete={handleDelete}
                 realBalance={realBalance}
                 onUserLoggedIn={handleUserLoggedIn}
-                onAuthStateChange={setIsLoggedIn}
+                session={session}
                 onOpenLlmSettings={() => setShowLlmSettings(true)}
+                onOpenUsers={() => setShowUsers(true)}
                 hasPersonalKeys={savedKeyProviders.length > 0}
                 onExportGraph={handleExportGraph}
                 onImportGraph={handleImportGraph}
@@ -1012,6 +1090,13 @@ function App() {
                 open={showLlmSettings}
                 onClose={() => setShowLlmSettings(false)}
                 onChanged={loadSavedKeys}
+            />
+
+            {/* The user directory: who else works in this deployment. */}
+            <UsersModal
+                open={showUsers}
+                onClose={() => setShowUsers(false)}
+                currentUsername={session.username || ''}
             />
 
             {/* Main Content */}
@@ -1033,7 +1118,12 @@ function App() {
                         </div>
                     )}
                     <div className="canvas-actions">
-                        <button className="save-layout-btn" onClick={handleSaveLayout} disabled={!canvasKey}>Save Layout</button>
+                        <button
+                            className="save-layout-btn"
+                            onClick={handleSaveLayout}
+                            disabled={!canvasKey || !isLoggedIn}
+                            title={isLoggedIn ? '' : 'Sign in to save the layout'}
+                        >Save Layout</button>
                         <div className="layout-dir" role="group" aria-label="Auto layout direction">
                             <button
                                 className={layoutDir === 'TB' ? 'active' : ''}
@@ -1046,7 +1136,12 @@ function App() {
                                 title="Auto layout: left to right (horizontal)"
                             >→</button>
                         </div>
-                        <button className="auto-layout-btn" onClick={handleAutoLayout} disabled={!canvasKey || aligning}>
+                        <button
+                            className="auto-layout-btn"
+                            onClick={handleAutoLayout}
+                            disabled={!canvasKey || aligning || !isLoggedIn}
+                            title={isLoggedIn ? '' : 'Sign in to change the layout'}
+                        >
                             {aligning ? 'Aligning…' : 'Auto Layout'}
                         </button>
                     </div>
@@ -1062,6 +1157,10 @@ function App() {
                             fitViewOptions={fitViewOptions}
                             minZoom={0.05}
                             maxZoom={2}
+                            // Dragging a node is an edit: the new position is saved into the
+                            // shared definition, so a guest may look but not move anything.
+                            // Selecting a node stays possible - it only highlights it.
+                            nodesDraggable={isLoggedIn}
                             onMoveEnd={(event, viewport) => {
                                 if (renderState.graphId) viewportsRef.current.set(renderState.graphId, viewport);
                             }}
@@ -1145,6 +1244,7 @@ function App() {
                     graphHasDocumentNode={graphHasDocumentNode}
                     selectedGraphName={graphs.find(g => g.graphId === selected)?.graphName || ''}
                     onOpenLlmSettings={() => setShowLlmSettings(true)}
+                    session={session}
                     documentSlots={documentSlotList}
                     attachments={attachments}
                     attachmentUploading={attachmentUploading}

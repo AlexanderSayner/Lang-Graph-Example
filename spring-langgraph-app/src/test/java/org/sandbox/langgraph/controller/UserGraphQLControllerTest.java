@@ -2,7 +2,9 @@ package org.sandbox.langgraph.controller;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.sandbox.langgraph.config.props.RegistrationProperties;
 import org.sandbox.langgraph.dto.graphql.payload.user.LlmBillingSettingsPayload;
+import org.sandbox.langgraph.dto.graphql.payload.user.RegistrationSettingsPayload;
 import org.sandbox.langgraph.security.CurrentUser;
 import org.sandbox.langgraph.security.SessionSecurityContext;
 import org.sandbox.langgraph.service.LangGraphGrpcService;
@@ -28,7 +30,36 @@ class UserGraphQLControllerTest {
 
     private UserGraphQLController controller() {
         return new UserGraphQLController(userService, credentialService, new CurrentUser(),
-                sessionSecurityContext, langGraphService);
+                sessionSecurityContext, langGraphService, registrationProperties());
+    }
+
+    /** The registration switch: closed by default, as it is in every deployment. */
+    private static RegistrationProperties registrationProperties() {
+        return new RegistrationProperties(RegistrationProperties.Mode.DISABLED, null);
+    }
+
+    @Test
+    @DisplayName("the registration settings say that registration is closed")
+    void registrationIsClosedByDefault() {
+        RegistrationSettingsPayload payload = controller().registrationSettings();
+
+        assertThat(payload.enabled()).isFalse();
+        assertThat(payload.mode()).isEqualTo("DISABLED");
+        assertThat(payload.message()).isEqualTo(RegistrationProperties.DEFAULT_MESSAGE);
+    }
+
+    @Test
+    @DisplayName("an open deployment reports itself as open, with its own message")
+    void registrationCanBeOpen() {
+        UserGraphQLController controller = new UserGraphQLController(userService, credentialService,
+                new CurrentUser(), sessionSecurityContext, langGraphService,
+                new RegistrationProperties(RegistrationProperties.Mode.OPEN, "self-service"));
+
+        RegistrationSettingsPayload payload = controller.registrationSettings();
+
+        assertThat(payload.enabled()).isTrue();
+        assertThat(payload.mode()).isEqualTo("OPEN");
+        assertThat(payload.message()).isEqualTo("self-service");
     }
 
     @Test

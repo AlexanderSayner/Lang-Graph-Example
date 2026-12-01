@@ -66,6 +66,30 @@ body { margin: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
 }
 .new-graph-btn:hover { background: #1976d2; }
 
+/* A button that needs an account is shown disabled for a guest, not hidden: the feature
+   stays visible, and the title attribute says what is missing. */
+.new-graph-btn:disabled,
+.import-graph-btn:disabled,
+.edit-btn:disabled,
+.delete-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.new-graph-btn:disabled:hover,
+.import-graph-btn:disabled:hover {
+    background: #2196f3;
+}
+
+.import-graph-btn:disabled:hover {
+    background: #fff;
+}
+
+.edit-btn:disabled:hover,
+.delete-btn:disabled:hover {
+    background: inherit;
+}
+
 /* Import sits beside "+ New" but is deliberately not blue: it does not create an empty graph,
    it reads a file and writes a filled one. Collapsed, it is just a glyph like "+ New". */
 .import-graph-btn {

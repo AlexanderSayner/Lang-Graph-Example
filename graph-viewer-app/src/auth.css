@@ -1,0 +1,214 @@
+/* ============================================================================
+   Sign-in form and the gates in front of the chat and the builder.
+
+   The chat and the graph editor are only usable with an account, so both show a gate
+   instead of their own content while nobody is signed in. The gate is deliberately
+   quiet: it says what is closed and offers the way in, without pretending to be the
+   feature itself.
+   ============================================================================ */
+
+.login-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+}
+
+.login-form__title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #333;
+}
+
+.login-form__hint {
+    font-size: 11px;
+    color: #777;
+    line-height: 1.4;
+}
+
+.login-form__input {
+    padding: 7px 9px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font-size: 12px;
+    outline: none;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.login-form__input:focus {
+    border-color: #2196f3;
+}
+
+.login-form__error {
+    color: #c62828;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.login-form__notice {
+    color: #e65100;
+    font-size: 11px;
+    line-height: 1.4;
+    background: #fff8e1;
+    border: 1px solid #ffe0b2;
+    border-radius: 4px;
+    padding: 6px 8px;
+}
+
+.login-form__actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.login-form__btn {
+    flex: 1;
+    min-width: 90px;
+    padding: 7px 10px;
+    background: #fff;
+    border: 1px solid #90caf9;
+    color: #1976d2;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.login-form__btn:hover:enabled {
+    background: #e3f2fd;
+}
+
+.login-form__btn--primary {
+    background: #2196f3;
+    border-color: #1976d2;
+    color: #fff;
+}
+
+.login-form__btn--primary:hover:enabled {
+    background: #1976d2;
+}
+
+.login-form__btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+/* The compact variant lives in the narrow sidebar footer. */
+.login-form--compact .login-form__input {
+    padding: 6px;
+    font-size: 12px;
+}
+
+/* --- The gate in front of the chat ------------------------------------- */
+
+.chat-gate {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 18px;
+    height: 100%;
+    overflow-y: auto;
+    background: #fafbfc;
+    color: #555;
+    text-align: center;
+}
+
+.chat-gate__icon {
+    font-size: 26px;
+}
+
+.chat-gate__title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #333;
+}
+
+.chat-gate__text {
+    font-size: 11px;
+    color: #777;
+    line-height: 1.45;
+    max-width: 320px;
+}
+
+.chat-gate__form {
+    width: 100%;
+    max-width: 300px;
+    text-align: left;
+}
+
+/* --- The gate in front of the builder ----------------------------------- */
+
+.builder-gate {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    height: 100vh;
+    background: #f5f6f8;
+    color: #555;
+    text-align: center;
+}
+
+.builder-gate__box {
+    background: #fff;
+    border-radius: 10px;
+    padding: 26px 28px;
+    width: min(420px, 92vw);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
+    text-align: left;
+}
+
+.builder-gate__title {
+    font-size: 16px;
+    font-weight: 600;
+    color: #333;
+    margin-bottom: 6px;
+}
+
+.builder-gate__text {
+    font-size: 12px;
+    color: #777;
+    line-height: 1.5;
+    margin-bottom: 16px;
+}
+
+.builder-gate__back {
+    display: inline-block;
+    margin-top: 14px;
+    font-size: 12px;
+    color: #2196f3;
+    text-decoration: none;
+}
+
+.builder-gate__back:hover {
+    text-decoration: underline;
+}
+
+/* A tab that belongs to an account stays visible for a guest - hiding it would leave the
+   visitor wondering whether the feature exists - but it is dimmed and says why. */
+.chat-tab--locked {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.chat-tab--locked:hover {
+    background: transparent;
+}
+
+/* A button that only works for a signed-in account is shown disabled, not hidden:
+   the visitor can see that the feature exists and why it is out of reach. */
+.ui-locked {
+    position: relative;
+}
+
+.ui-locked::after {
+    content: "🔒";
+    font-size: 10px;
+    margin-left: 4px;
+    opacity: 0.7;
+}

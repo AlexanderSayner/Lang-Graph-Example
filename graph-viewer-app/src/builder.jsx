@@ -9,6 +9,8 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 import './styles-builder.css';
 import { Toast, useToast } from './components/Toast';
+import LoginForm from './components/LoginForm';
+import { useSession } from './utils/session';
 
 // Shared constants from your central file
 import { fetchGraphQL, LIST_QUERY, VIEW_QUERY, SAVE_MUTATION, BUILD_MUTATION, NODE_TYPES, HTTP_REQUEST_METHOD_OPTIONS, LLM_PROVIDER_OPTIONS, AI_NODE_TYPES, nodeClassName, parseGraphImport, freshGraphId, buildGraphExport, downloadTextFile, sanitizeFileName } from './constants';
@@ -201,6 +203,21 @@ function Builder() {
     const [loading, setLoading] = useState(false);
     const [testResult, setTestResult] = useState(null);
 
+    // The editor belongs to an account: a graph definition is shared by every account, and
+    // the server refuses an anonymous build. So the canvas is only loaded for a signed-in
+    // user, and a guest gets the sign-in form instead of the editor.
+    const session = useSession();
+    const isAuthenticated = session.isAuthenticated;
+    const isChecking = session.isChecking;
+
+    // A guest must not even start a request: the server would refuse it with
+    // UNAUTHENTICATED, and the message would be a raw "Authentication required".
+    const requireAccount = useCallback((what) => {
+        if (isAuthenticated) return true;
+        showToast(`Sign in to ${what}.`, 'error', 4000);
+        return false;
+    }, [isAuthenticated, showToast]);
+
     // State for available graphs to link
     const [availableGraphs, setAvailableGraphs] = useState([]);
 
@@ -253,6 +270,10 @@ function Builder() {
 
     useEffect(() => {
         // Load available graphs for the dropdown
+        // Nothing is loaded for a guest: the editor is closed to them, and every request
+        // below would be refused by the server anyway.
+        if (!isAuthenticated) return;
+
         fetchGraphQL(LIST_QUERY).then(data => {
             const others = data.listGraphs.graphs.filter(g => g.graphId !== graphId);
             setAvailableGraphs(others);
@@ -273,7 +294,7 @@ function Builder() {
                 setEdges(loadedEdges);
             });
         }
-    }, []);
+    }, [isAuthenticated]);
 
     // --- Interaction ---
 
@@ -319,6 +340,7 @@ function Builder() {
     };
 
     const handleSave = async () => {
+        if (!requireAccount('save a graph')) return;
         if (!graphName.trim()) { showToast("Please enter a graph name.", "error"); return; }
         setLoading(true);
         try {
@@ -364,6 +386,7 @@ function Builder() {
     // Download the canvas as a .json file, including edits that have not been saved yet. The
     // payload comes from the same helper Save uses, so the file is what a Save would persist.
     const handleExport = () => {
+        if (!requireAccount('export a graph')) return;
         try {
             const { input, badEdge } = canvasToBuildInput({
                 graphId, graphName, nodes, edges, graphConfig, graphLLM
@@ -390,6 +413,7 @@ function Builder() {
         const file = e.target.files?.[0];
         e.target.value = ''; // reset, so picking the very same file again still fires onChange
         if (!file) return;
+        if (!requireAccount('import a graph')) return;
         try {
             const imported = parseGraphImport(await file.text());
             const { nodes: flowNodes, edges: flowEdges } = viewToFlow(imported);
@@ -454,6 +478,7 @@ function Builder() {
         // Get fresh data
         const selectedNode = nodes.find(n => n.selected);
         if (!selectedNode) return;
+        if (!requireAccount('test an HTTP request')) return;
 
         try {
             JSON.parse(selectedNode.data.headers || "{}");
@@ -479,6 +504,26 @@ function Builder() {
         } catch (e) { setTestResult({ success: false, errorMessage: e.message }); }
         finally { setLoading(false); }
     };
+
+    // The editor is closed to a guest. The gate replaces the whole editor - not just a
+    // disabled toolbar - so that nothing of the definition is loaded for an account that
+    // may not change it anyway.
+    if (!isAuthenticated) {
+        return (
+            <div className="builder-gate">
+                <div className="builder-gate__box">
+                    <div className="builder-gate__title">🔒 Sign in to edit graphs</div>
+                    <div className="builder-gate__text">
+                        {isChecking
+                            ? 'Checking the session…'
+                            : 'A graph definition is shared by every account, so editing one needs an account. Sign in and the builder opens.'}
+                    </div>
+                    {!isChecking && <LoginForm session={session} />}
+                    <a className="builder-gate__back" href="index.html">← Back to the viewer</a>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="layout-wrapper">

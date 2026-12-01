@@ -120,6 +120,15 @@ services:
       # guarantee that no path can read the shared key.
       - LLM_SECRET_MASTER_KEY=${LLM_SECRET_MASTER_KEY:-}
       - LLM_CREDENTIALS_POLICY=${LLM_CREDENTIALS_POLICY:-FALLBACK}
+      # Self-service registration. DISABLED (default) = nobody may sign up; accounts are
+      # granted by the operator (flip to OPEN for a moment to register the first one).
+      # An open signup on a public domain is an invitation to a spam wave.
+      - APP_REGISTRATION_MODE=${APP_REGISTRATION_MODE:-DISABLED}
+      - APP_REGISTRATION_MESSAGE=${APP_REGISTRATION_MESSAGE:-}
+      # The operator's own account: created on startup with this password, so a deployment
+      # with closed registration still has a way in. Blank = no such account at all.
+      - APP_ADMIN_USERNAME=${APP_ADMIN_USERNAME:-}
+      - APP_ADMIN_PASSWORD=${APP_ADMIN_PASSWORD:-}
     entrypoint: [ "sh", "-c", "if [ -n \"$$YC_SA_KEY_JSON_B64\" ]; then export YC_SA_KEY_JSON=\"$$(echo \"$$YC_SA_KEY_JSON_B64\" | base64 -d)\"; fi && exec java $$JAVA_OPTS -jar /app/app.jar" ]
     depends_on:
       postgres:

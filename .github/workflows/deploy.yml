@@ -146,6 +146,13 @@ jobs:
             echo "LLM_SECRET_MASTER_KEY=${{ secrets.LLM_SECRET_MASTER_KEY }}" >> ~/myapp.env
             echo "LLM_CREDENTIALS_POLICY=${{ vars.LLM_CREDENTIALS_POLICY || 'FALLBACK' }}" >> ~/myapp.env
             echo "LLM_SERVICE_KEY_ENABLED=${{ vars.LLM_SERVICE_KEY_ENABLED || 'true' }}" >> ~/myapp.env
+            # The operator's own account. Registration is closed by default, so this is how
+            # anybody gets into the deployment: the account is created on startup with this
+            # password (re-set on every start, so it can never drift). The password is a
+            # SECRET - it is a credential, not a setting. The name is a variable, so it can
+            # be changed without touching the secrets.
+            echo "APP_ADMIN_USERNAME=${{ vars.APP_ADMIN_USERNAME || 'Alex' }}" >> ~/myapp.env
+            echo "APP_ADMIN_PASSWORD=${{ secrets.APP_ADMIN_PASSWORD }}" >> ~/myapp.env
             
             chmod 600 ~/myapp.env
             
